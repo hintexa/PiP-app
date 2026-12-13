@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PiP Viewer</title>
+<style>
+:root{color-scheme:light dark}
+body{font-family:-apple-system,sans-serif;max-width:500px;margin:auto;padding:16px;text-align:center}
+canvas,video{width:100%;border-radius:12px}
+label,button{display:block;margin:14px 0;font-size:18px}
+</style>
+</head>
+<body>
+<h2>PiP Viewer</h2>
+<label>Photos or a Word (.docx) file<br><input id="pick" type="file" multiple accept="image/*,.docx"></label>
+<p id="status">Choose your files</p>
+<canvas id="c" width="720" height="960" hidden></canvas>
+<video id="v" controls playsinline loop hidden></video>
+<button id="pip" hidden>Float it (PiP)</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const c = $('c'), g = c.getContext('2d'), v = $('v');
+
+function blank(){ g.fillStyle = '#fff'; g.fillRect(0,0,720,960); }
+
+function photo(file){
+  return new Promise((ok, no) => {
+    const img = new Image();
+    img.onload = () => ok(() => {
+      blank();
+      const s = Math.min(720/img.width, 960/img.height);
+      g.drawImage(img, (720-img.width*s)/2, (960-img.height*s)/2, img.width*s, img.height*s);
+    });
+    img.onerror = no;
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+async function word(file){
+  const {value} = await mammoth.extractRawText({arrayBuffer: await file.arrayBuffer()});
+  g.font = '28px sans-serif';
+  const lines = [];
+  for (const para of value.split('\n')) {
+    if (!para.trim()) continue;
+    let line = '';
+    for (let w of para.split(/\s+/)) {
+      if (line && g.measureText(line+' '+w).width > 660) { lines.push(line); line = ''; }
+      while (g.measureText(w).width > 660) {
+        let n = w.length;
+        while (g.measureText(w.slice(0,n)).width > 660) n--;
+        lines.push(w.slice(0,n)); w = w.slice(n);
+      }
+      line = line ? line+' '+w : w;
+    }
+    lines.push(line, '');
+  }
+  const pages = [];
+  for (let i = 0; i < lines.length; i += 24) {
+    const part = lines.slice(i, i+24);
+    pages.push(() => {
+      blank(); g.fillStyle = '#000'; g.font = '28px sans-serif';
+      part.forEach((t, n) => g.fillText(t, 30, 60 + n*37));
+    });
+  }
+  return pages;
+}
+
+$('pick').onchange = async e => {
+  $('pick').disabled = true;
+  v.hidden = $('pip').hidden = true;
+  try {
+    const pages = [];
+    for (const f of e.target.files) {
+      if (/\.docx$/i.test(f.name)) pages.push(...await word(f));
+      else pages.push(await photo(f));
+    }
+    if (!pages.length) throw new Error('nothing to show');
+    c.hidden = false;
+    pages[0]();
+    const type = ['video/mp4','video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+    const rec = new MediaRecorder(c.captureStream(10), {mimeType: type});
+    const chunks = [];
+    rec.ondataavailable = ev => chunks.push(ev.data);
+    const done = new Promise(ok => rec.onstop = ok);
+    rec.start();
+    for (let i = 0; i < pages.length; i++) {
+      $('status').textContent = `Making video: page ${i+1} of ${pages.length}. Keep this screen open.`;
+      for (let t = 0; t < 25; t++) {
+        pages[i]();
+        await new Promise(r => setTimeout(r, 200));
+      }
+    }
+    rec.stop(); await done;
+    v.src = URL.createObjectURL(new Blob(chunks, {type}));
+    c.hidden = true;
+    v.hidden = $('pip').hidden = false;
+    $('status').textContent = 'Press play, then Float it. Pause to stay on a page.';
+  } catch (err) {
+    $('status').textContent = 'Could not make the video: ' + (err.message || 'unsupported file');
+  }
+  $('pick').disabled = false;
+};
+
+$('pip').onclick = () => {
+  v.play();
+  if (v.webkitSetPresentationMode) v.webkitSetPresentationMode('picture-in-picture');
+  else if (v.requestPictureInPicture) v.requestPictureInPicture();
+};
+</script>
+</body>
+</html>
