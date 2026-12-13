@@ -1,0 +1,14 @@
+name: Build IPA
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen generate
+      - run: xcodebuild -project PiPViewer.xcodeproj -scheme PiPViewer -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - run: mkdir Payload && cp -R build/Build/Products/Release-iphoneos/PiPViewer.app Payload/ && zip -r PiPViewer.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PiPViewer
+          path: PiPViewer.ipa
